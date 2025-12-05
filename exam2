@@ -1,0 +1,67 @@
+// key.c 按键扫描函数
+int8_t KEY_Scan(void) {
+    for (int i = 0; i < KEY_COUNT; i++) {
+        GPIO_PinState current = HAL_GPIO_ReadPin(key_config[i].port, key_config[i].pin);
+        if (current == key_config[i].active_level) {
+            HAL_Delay(20); // 消抖
+            current = HAL_GPIO_ReadPin(key_config[i].port, key_config[i].pin);
+            if (current == key_config[i].active_level) {
+                while (HAL_GPIO_ReadPin(key_config[i].port, key_config[i].pin) == key_config[i].active_level) {
+                    HAL_Delay(5);
+                }
+                return i;
+            }
+        }
+    }
+    return -1;
+}
+
+// led.c LED状态设置函数
+void LED_SetState(uint8_t led_index, uint8_t on) {
+    if (led_index >= LED_COUNT) return;
+    GPIO_PinState output = (on ? 
+        (led_config[led_index].active_low ? GPIO_PIN_RESET : GPIO_PIN_SET) :
+        (led_config[led_index].active_low ? GPIO_PIN_SET : GPIO_PIN_RESET)
+    );
+    HAL_GPIO_WritePin(led_config[led_index].port, led_config[led_index].pin, output);
+    current_state[led_index] = on;
+}
+
+// uart_cmd.c 指令解析函数
+static void parse_command(char* cmd) {
+    // 转大写（容错）
+    for (int i = 0; cmd[i]; i++) {
+        if (cmd[i] >= 'a' && cmd[i] <= 'z') cmd[i] -= 32;
+    }
+    // 匹配LED指令
+    for (int led_num = 1; led_num <= 4; led_num++) {
+        char led_str[8];
+        snprintf(led_str, sizeof(led_str), "LED%d", led_num);
+        if (strstr(cmd, led_str)) {
+            uint8_t idx = led_num - 1;
+            if (strstr(cmd, "ON")) g_led_control_cb(idx, 1, "UART");
+            else if (strstr(cmd, "OFF")) g_led_control_cb(idx, 0, "UART");
+            else if (strstr(cmd, "TOGGLE")) g_led_control_cb(idx, 2, "UART");
+            return;
+        }
+    }
+}
+
+// main.c LED控制统一入口
+void App_UpdateLed(uint8_t led_idx, uint8_t state_or_toggle, const char* trigger) {
+    if (led_idx >= LED_COUNT) return;
+    uint8_t new_state = (state_or_toggle == 2) ? !g_led_state[led_idx] : state_or_toggle;
+    if (new_state != g_led_state[led_idx]) {
+        LED_SetState(led_idx, new_state);
+        g_led_state[led_idx] = new_state;
+        snprintf(event, sizeof(event), "LED%d changed to %s", led_idx + 1, new_state ? "ON" : "OFF");
+    } else {
+        snprintf(event, sizeof(event), "LED%d already %s", led_idx + 1, new_state ? "ON" : "OFF");
+    }
+    UART_SendLog(event, trigger);
+}
+// 主循环
+while (1) {
+    KEY_Process(); // 按键扫描
+    HAL_Delay(5);
+}
